@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TEA splat viewer</title>
+<style>
+  :root { color-scheme: dark; --fg: #e8e8e8; --dim: #9a9a9a; --panel: rgba(20, 20, 22, 0.78); }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--fg); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  .panel { position: fixed; background: var(--panel); backdrop-filter: blur(6px); border-radius: 8px; padding: 8px 12px; }
+  #title { top: 12px; left: 12px; max-width: calc(100% - 48px); }
+  #title b { font-weight: 600; }
+  #title span { color: var(--dim); }
+  #status { top: 12px; right: 12px; display: none; }
+  #status.on { display: block; }
+  #bar { left: 12px; right: 12px; bottom: 12px; display: flex; gap: 10px; align-items: center; }
+  #bar button { background: none; border: 1px solid #555; color: var(--fg); border-radius: 6px; padding: 3px 10px; font: inherit; cursor: pointer; min-width: 34px; }
+  #bar button:hover { border-color: #888; }
+  #slider { flex: 1; accent-color: #9ab; }
+  #time { font-variant-numeric: tabular-nums; color: var(--dim); min-width: 88px; text-align: right; }
+  #stats { bottom: 56px; right: 12px; white-space: pre; font: 11px/1.35 ui-monospace, Menlo, monospace; display: none; color: #cfd; }
+  #stats.on { display: block; }
+  #error { inset: 0; margin: auto; height: fit-content; width: fit-content; max-width: 80%; display: none; color: #f99; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="title" class="panel"><b id="name">TEA splat viewer</b> <span id="meta"></span></div>
+<div id="status" class="panel"></div>
+<div id="stats" class="panel"></div>
+<div id="error" class="panel"></div>
+<div id="bar" class="panel">
+  <button id="play" title="Play or pause (space)">❚❚</button>
+  <input id="slider" type="range" min="0" max="0" value="0" step="1" aria-label="Frame">
+  <span id="time">0 / 0</span>
+  <button id="home" title="Reset the view (h)">⌂</button>
+  <button id="info" title="Playback statistics (i)">i</button>
+</div>
+<script type="module">
+import { Player } from './src/player.js';
+import { UPS } from './src/camera.js';
+
+const params = new URLSearchParams(location.search);
+const src = params.get('src');
+const $ = (id) => document.getElementById(id);
+const status = (text) => { $('status').textContent = text; $('status').classList.toggle('on', !!text); };
+const colour = (value) => {
+  if (!value || value === 'black') return [0, 0, 0];
+  if (value === 'white') return [1, 1, 1];
+  const m = /^#?([0-9a-f]{6})$/i.exec(value);
+  return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255) : [0, 0, 0];
+};
+function fail(error) {
+  console.error(error);
+  $('error').textContent = String(error.message || error);
+  $('error').style.display = 'block';
+  status('');
+}
+
+if (!src) fail(new Error('Give a .tgs file: ?src=path/to/scene.tgs'));
+else {
+  const name = params.get('name') || src.split('/').pop().replace(/\.tgs$/, '');
+  $('name').textContent = name;
+  document.title = name + ' · TEA splat viewer';
+  const background = colour(params.get('bg'));
+  document.body.style.background = `rgb(${background.map((v) => Math.round(v * 255)).join(',')})`;
+  const workers = params.has('workers') ? Number(params.get('workers')) : undefined;
+  const numbers = (key) => (params.has(key) ? params.get(key).split(',').map(Number) : null);
+  // An opening view: eye=x,y,z&target=x,y,z&up=x,y,z&fov=degrees (vertical)
+  const view = params.has('eye') && params.has('target')
+    ? { eye: numbers('eye'), target: numbers('target'), up: numbers('up') || [0, 0, 1], fovY: Number(params.get('fov') || 50) } : null;
+  // A preview filter: drop=x0,y0,z0,x1,y1,z1 (repeatable), keep=x0,...,z1, maxscale=s
+  const hide = params.has('drop') || params.has('keep') || params.has('maxscale')
+    ? { drop: params.getAll('drop').map((v) => v.split(',').map(Number)), keep: numbers('keep'),
+        maxScale: params.has('maxscale') ? Number(params.get('maxscale')) : null } : null;
+  const player = new Player($('view'), { workers, onStatus: status });
+  window.teaViewer = { player, stats: () => player.stats(), resetStats: () => player.resetStats() };
+  if (params.get('autoplay') === '0') player.playing = false;
+  player.load(src, { up: UPS[params.get('up') || 'z'] || UPS.z, background, view, hide }).then(() => {
+    if (hide) console.log('preview filter hides', player.hidden, 'Gaussians');
+    const i = player.index;
+    $('meta').textContent = `${i.rows.toLocaleString()} Gaussians · ${i.frames} frames · ${(player.file.bytesFetched / 1e6).toFixed(2)} MB so far`;
+    $('slider').max = String(i.frames - 1);
+    const total = i.parts.reduce((a, p) => a + p.length, 0);
+    const sync = () => {
+      const f = Math.max(0, player.frame);
+      if (!dragging) $('slider').value = String(f);
+      $('time').textContent = `${f + 1} / ${i.frames}`;
+      $('play').textContent = player.playing ? '❚❚' : '▶';
+      $('meta').textContent = `${i.rows.toLocaleString()} Gaussians · ${i.frames} frames · ${(total / 1e6).toFixed(2)} MB file`;
+      if ($('stats').classList.contains('on')) {
+        const s = player.stats();
+        const b = s.blocks.length ? s.blocks[s.blocks.length - 1] : null;
+        $('stats').textContent = [
+          `shown ${s.shownFps} fps of ${s.fps}   ticks p50 ${s.tickMsP50} ms  p95 ${s.tickMsP95} ms`,
+          `frame ${s.evalMsP50}/${s.evalMsP95} ms (p50/p95, ${s.workers} workers)   sort ${s.sortMsP50}/${s.sortMsP95} ms`,
+          b ? `block ${b.block}: decode ${b.decodeMs} ms of ${b.durationMs} ms (${Math.round(b.share * 100)}%)` : 'no moving rows',
+          `stalls ${s.stalls}   late frames ${s.lateFrames}   fetched ${(s.bytesFetched / 1e6).toFixed(2)} MB`,
+          `moving ${s.moving.toLocaleString()} of ${s.rows.toLocaleString()}   preroll ${s.prerollMs} ms`,
+        ].join('\n');
+      }
+    };
+    let dragging = false;
+    $('slider').addEventListener('input', () => { dragging = true; player.playing = false; player.seek(Number($('slider').value)); });
+    $('slider').addEventListener('change', () => { dragging = false; });
+    $('play').addEventListener('click', () => { player.playing = !player.playing; });
+    $('home').addEventListener('click', () => player.camera.set(player.home));
+    $('info').addEventListener('click', () => $('stats').classList.toggle('on'));
+    addEventListener('keydown', (e) => {
+      if (e.key === ' ') { e.preventDefault(); player.playing = !player.playing; }
+      else if (e.key === 'h') player.camera.set(player.home);
+      else if (e.key === 'i') $('stats').classList.toggle('on');
+      else if (e.key === 'ArrowRight') { player.playing = false; player.seek(player.frame + 1); }
+      else if (e.key === 'ArrowLeft') { player.playing = false; player.seek(player.frame - 1); }
+    });
+    if (params.get('stats') === '1') $('stats').classList.add('on');
+    setInterval(sync, 200);
+    sync();
+  }).catch(fail);
+}
+</script>
+</body>
+</html>
