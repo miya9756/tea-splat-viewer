@@ -40,10 +40,22 @@ for each frame and view.
 | `autoplay=0` | open paused |
 | `stats=1` | show playback statistics |
 | `drop`, `keep`, `maxscale` | a preview filter that hides Gaussians: `drop=x0,y0,z0,x1,y1,z1` (repeatable) hides static Gaussians inside a box, `keep=...` hides static Gaussians outside one, `maxscale=s` hides any Gaussian larger than `s`; for choosing a pruning rule before encoding |
+| `patch` | a JSON file `{rows, log_scale, dc}` of exact appearance values for some rows; `teaViewer.player.setPatch(true)` shows them in place of the coded ones, `setPatch(false)` returns to the file's. For judging whether an appearance error is visible |
 
 Keys: space plays or pauses, the arrow keys step one frame, `h` returns to the opening view, `i` shows the statistics.
 Drag to orbit, right-drag or shift-drag to pan, scroll to zoom. `window.teaViewer.stats()` returns frame rate, frame
-times, decode times per block and stalls.
+times, decode times per block and stalls. `teaViewer.player.capture()` draws the current frame and returns its pixels.
+
+## One page for hosts that check the referrer
+
+```bash
+node tools/bundle.mjs            # writes dist/viewer.html
+```
+
+writes the viewer as one HTML file, every module inlined and the workers started from blob URLs, so that it requests
+nothing but the `.tgs` file. A private Hugging Face Space admits a request only when the referring page's URL carries its
+`__sign` token; it would refuse the separate modules, whose requests refer to a module's URL. Link to the page with the
+token appended (`viewer.html?src=...&__sign=...`), and keep the `.tgs` files below the page's folder.
 
 ## Tests
 

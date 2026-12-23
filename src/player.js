@@ -35,7 +35,9 @@ export class Player {
 
   // hide: an optional preview filter {drop: [[x0, y0, z0, x1, y1, z1], ...], keep: [x0, ..., z1] | null, maxScale: s | null}
   // applied to the static rows' positions and every row's scale (a file's moving rows are not tested by position).
-  async load(url, { up = [0, 0, 1], view = null, background = [0, 0, 0], hide = null } = {}) {
+  // patch: an optional URL of exact appearance for some stored rows ({rows, log_scale, dc}), swapped in by setPatch(true)
+  // to compare the coded appearance with the source's; capture() returns the rendered pixels.
+  async load(url, { up = [0, 0, 1], view = null, background = [0, 0, 0], hide = null, patch = null } = {}) {
     const t0 = performance.now();
     this.onStatus('loading index');
     const file = (this.file = await TgsFile.open(url));
@@ -57,6 +59,12 @@ export class Player {
     this.hidden = hide ? this.hideRows(hide, attributes, staticPos, staticScale) : 0;
     this.renderer.background = background;
     this.renderer.init({ rows, staticRows: S, movingOffset: this.movingOffset, moving: M, attributes, staticPos, staticQuat, staticScale });
+    if (patch) {
+      const p = await (await fetch(patch)).json();
+      const coded = { log: [], dc: [] };
+      for (const row of p.rows) for (let e = 0; e < 3; e++) { coded.log.push(attributes.logScale[3 * row + e]); coded.dc.push(attributes.dc[3 * row + e]); }
+      this.patch = { rows: p.rows, exact: { log: p.log_scale, dc: p.dc }, coded, on: false, counts: p.counts };
+    }
     const opening = view || (index.camera && index.camera.eye ? index.camera : OrbitCamera.framing(index.bounds, up));
     this.camera = new OrbitCamera(opening);
     this.camera.attach(this.canvas);
@@ -308,6 +316,22 @@ export class Player {
       this.sorter.postMessage({ type: 'sort', id: 'view', view: cam.view, moving: this.shown ? this.shown.pos.slice() : new Float32Array(0) });
     }
     this.renderer.draw(cam);
+  }
+
+  setPatch(on) {
+    if (!this.patch) throw new Error('no patch loaded');
+    const v = on ? this.patch.exact : this.patch.coded;
+    this.renderer.patchRows(this.patch.rows, v.log, v.dc);
+    this.patch.on = on;
+  }
+
+  // The frame on screen, drawn now with the current order and read back: {width, height, pixels (RGBA, bottom row first)}.
+  capture() {
+    const cam = this.camera.matrices(this.canvas.width, this.canvas.height);
+    this.renderer.draw(cam);
+    const gl = this.renderer.gl, w = this.canvas.width, h = this.canvas.height, pixels = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    return { width: w, height: h, pixels };
   }
 
   stats() {

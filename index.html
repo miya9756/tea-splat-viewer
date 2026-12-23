@@ -77,7 +77,7 @@ else {
   const player = new Player($('view'), { workers, onStatus: status });
   window.teaViewer = { player, stats: () => player.stats(), resetStats: () => player.resetStats() };
   if (params.get('autoplay') === '0') player.playing = false;
-  player.load(src, { up: UPS[params.get('up') || 'z'] || UPS.z, background, view, hide }).then(() => {
+  player.load(src, { up: UPS[params.get('up') || 'z'] || UPS.z, background, view, hide, patch: params.get('patch') }).then(() => {
     if (hide) console.log('preview filter hides', player.hidden, 'Gaussians');
     const i = player.index;
     $('meta').textContent = `${i.rows.toLocaleString()} Gaussians · ${i.frames} frames · ${(player.file.bytesFetched / 1e6).toFixed(2)} MB so far`;

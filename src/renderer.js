@@ -179,6 +179,7 @@ export class Renderer {
       pos.set(scene.staticPos.subarray(3 * i, 3 * i + 3), 4 * i);
       rot.set(scene.staticQuat.subarray(4 * i, 4 * i + 4), 4 * i);
     }
+    this.attrData = attr; this.dcData = dc; this.texelOf = tex;
     this.pos = this.texture(TW, height, gl.RGBA32F, gl.RGBA, gl.FLOAT, pos);
     this.rot = this.texture(TW, height, gl.RGBA32F, gl.RGBA, gl.FLOAT, rot);
     this.attr = this.texture(TW, height, gl.RGBA32F, gl.RGBA, gl.FLOAT, attr);
@@ -204,6 +205,21 @@ export class Renderer {
     const order = new Uint32Array(rows);
     for (let i = 0; i < rows; i++) order[i] = tex(i);
     this.setOrder(order);
+    this.colorDirty = true;
+  }
+
+  // A few rows' appearance replaced in place (stored rows; log-scales [3n] and base colours [3n]): opacity and SH
+  // label kept. For comparing a file's coded appearance with exact values; not used in playback.
+  patchRows(rows, logScale, dc) {
+    const gl = this.gl;
+    rows.forEach((row, n) => {
+      const t = this.texelOf(row), o = t * 4, x = t % TW, y = Math.floor(t / TW);
+      for (let e = 0; e < 3; e++) { this.attrData[o + e] = Math.exp(logScale[3 * n + e]); this.dcData[o + e] = dc[3 * n + e]; }
+      gl.bindTexture(gl.TEXTURE_2D, this.attr);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, 1, 1, gl.RGBA, gl.FLOAT, this.attrData.subarray(o, o + 4));
+      gl.bindTexture(gl.TEXTURE_2D, this.dc);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, 1, 1, gl.RGBA, gl.FLOAT, this.dcData.subarray(o, o + 4));
+    });
     this.colorDirty = true;
   }
 
