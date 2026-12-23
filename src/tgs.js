@@ -18,13 +18,15 @@ function hex(buffer) {
   return Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// The block fields of a file: position and rotvec, then scale when the file codes Gaussians that change size.
+// The block fields of a file: position and rotvec, then scale when the file codes Gaussians that change size and dc
+// (the SH DC, r g b) when it codes Gaussians whose base colour changes.
+const FIELDS = ['position', 'rotvec', 'scale', 'dc'];
 export function blockFields(index) {
   const names = Object.keys(index.epsilon);
-  if (!names.includes('position') || !names.includes('rotvec') || names.some((n) => !['position', 'rotvec', 'scale'].includes(n))) {
+  if (!names.includes('position') || !names.includes('rotvec') || names.some((n) => !FIELDS.includes(n))) {
     fail('unsupported .tgs fields');
   }
-  return names.includes('scale') ? ['position', 'rotvec', 'scale'] : ['position', 'rotvec'];
+  return FIELDS.filter((n) => names.includes(n));
 }
 
 export function parseIndex(text, dataBytes) {

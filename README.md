@@ -8,8 +8,9 @@ dependencies: WebGL2 for the splats, Web Workers for decoding and depth sorting,
 
 - **Once:** the appearance of every Gaussian (log-scale and colour codebooks, 8-bit opacity, a palette of the higher
   spherical-harmonic coefficients), the Gaussians that do not move, and the row order.
-- **Per block of frames:** a TEA tiled field for the positions, one for the rotation vectors and, when the Gaussians
-  change size, one for the scales, all of the moving Gaussians only.
+- **Per block of frames:** a TEA tiled field for the positions, one for the rotation vectors, one for the scales when
+  the Gaussians change size and one for the base colour (the SH DC) when their colour changes, all of the moving
+  Gaussians only. A file with a base-colour field holds the higher SH coefficients still.
 
 Every sample is within the bound the file was encoded with. The viewer decodes it bit for bit as TEA's own decoder
 does; `tests/` checks that.
@@ -63,8 +64,8 @@ token appended (`viewer.html?src=...&__sign=...`), and keep the `.tgs` files bel
 node --test tests/*.test.mjs
 ```
 
-The fixtures in `tests/fixtures` are written by TEA (`TEA_DIR=/path/to/tea python tools/make_fixtures.py`): two small
-scenes, one with a scale field, with the SHA-256 of every block field and static field TEA decodes, and its
+The fixtures in `tests/fixtures` are written by TEA (`TEA_DIR=/path/to/tea python tools/make_fixtures.py`): three small
+scenes, one with a scale field and one with a base-colour field, with the SHA-256 of every block field and static field TEA decodes, and its
 appearance. TEA in turn runs this viewer's tile decoder in its own tests when `TEA_SPLAT_VIEWER_DIR` points here.
 
 ## Licence

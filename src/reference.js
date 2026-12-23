@@ -6,7 +6,8 @@ import { parsePacket, byteplanes, fail } from './packet.js';
 
 const SH_CODE = 127;
 
-// -> {logScale [3N] | null (a file with a scale field), dc [3N], opacity [N], shDegree, shLabel Uint16Array [N] | null,
+// -> {logScale [3N] | null (a file with a scale field), dc [3N] | null (a file with a dc field), opacity [N], shDegree,
+//     shLabel Uint16Array [N] | null,
 //     palette Float32Array [K * C] | null, coefficients C, entries K}
 export function decodeAttributes(bytes, rows) {
   const { metadata: m, arrays: a } = parsePacket(bytes);
@@ -16,7 +17,7 @@ export function decodeAttributes(bytes, rows) {
     for (let i = 0; i < rows; i++) for (let e = 0; e < 3; e++) out[3 * i + e] = values.data[c[e * rows + i]];
     return out;
   };
-  const logScale = a.scale ? book(a.scale, a.scale_book) : null, dc = book(a.dc, a.dc_book);
+  const logScale = a.scale ? book(a.scale, a.scale_book) : null, dc = a.dc ? book(a.dc, a.dc_book) : null;
   const opacity = new Float32Array(rows);
   for (let i = 0; i < rows; i++) opacity[i] = a.opacity.data[i] / 255;
   const out = { logScale, dc, opacity, shDegree: m.sh_degree, shLabel: null, palette: null, coefficients: 0, entries: 0 };
@@ -31,7 +32,8 @@ export function decodeAttributes(bytes, rows) {
   return out;
 }
 
-// -> {position Float32Array [3S], rotvec Float32Array [3S], scale Float32Array [3S] (a file with a scale field)}
+// -> {position Float32Array [3S], rotvec Float32Array [3S], scale Float32Array [3S] (a file with a scale field),
+//     dc Float32Array [3S] (a file with a dc field)}
 export function decodeStatic(bytes, rows) {
   const { metadata: m, arrays: a } = parsePacket(bytes);
   if (m.kind !== 'tgs-static-rows' || m.rows !== rows) fail('not the static part of these rows');
@@ -46,6 +48,7 @@ export function decodeStatic(bytes, rows) {
   };
   const out = { position: field(m.position, ['px', 'py', 'pz']), rotvec: field(m.rotvec, ['rx', 'ry', 'rz']) };
   if (m.scale) out.scale = field(m.scale, ['sx', 'sy', 'sz']);
+  if (m.dc) out.dc = field(m.dc, ['cr', 'cg', 'cb']);
   return out;
 }
 

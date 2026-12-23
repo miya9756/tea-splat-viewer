@@ -1,4 +1,4 @@
-// Every sample of two TEA-written .tgs files, decoded here and compared with TEA's own decoder (tests/fixtures,
+// Every sample of three TEA-written .tgs files, decoded here and compared with TEA's own decoder (tests/fixtures,
 // written by tools/make_fixtures.py): block fields and static rows bit for bit, the appearance within a float32
 // rounding. Then refusals: a changed byte, a truncated file, a malformed index.
 //
@@ -61,7 +61,7 @@ function close(got, want, label) {
   }
 }
 
-for (const name of ['plain', 'scale']) {
+for (const name of ['plain', 'scale', 'dc']) {
   test(`${name}: every moving sample matches TEA bit for bit`, () => {
     const f = open(name);
     assert.deepEqual(blockFields(f.index), f.expected.fields);
@@ -98,7 +98,8 @@ for (const name of ['plain', 'scale']) {
     const want = expected.attributes;
     if (want.log_scale === null) assert.equal(a.logScale, null);
     else close(a.logScale, want.log_scale, 'log_scale');
-    close(a.dc, want.dc, 'dc');
+    if (want.dc === null) assert.equal(a.dc, null);
+    else close(a.dc, want.dc, 'dc');
     close(a.opacity, want.opacity, 'opacity');
     const rest = new Float32Array(index.rows * a.coefficients);
     for (let i = 0; i < index.rows; i++) rest.set(a.palette.subarray(a.shLabel[i] * a.coefficients, (a.shLabel[i] + 1) * a.coefficients), i * a.coefficients);

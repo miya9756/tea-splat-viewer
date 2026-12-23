@@ -48,20 +48,24 @@ export class Player {
     const attributes = decodeAttributes(await file.part(index.reference.attributes), rows);
     this.fields = blockFields(index);
     this.hasScale = this.fields.includes('scale');
-    let staticPos = new Float32Array(0), staticQuat = new Float32Array(0), staticScale = null;
+    this.hasDc = this.fields.includes('dc');
+    let staticPos = new Float32Array(0), staticQuat = new Float32Array(0), staticScale = null, staticDc = null;
     if (S) {
       const st = decodeStatic(await file.part(index.reference.static), S);
       staticPos = st.position;
       staticQuat = rotvecToQuat(st.rotvec);
       staticScale = st.scale || null;
+      staticDc = st.dc || null;
     }
     this.movingOffset = Math.ceil(S / TW) * TW;
     this.hidden = hide ? this.hideRows(hide, attributes, staticPos, staticScale) : 0;
     this.renderer.background = background;
-    this.renderer.init({ rows, staticRows: S, movingOffset: this.movingOffset, moving: M, attributes, staticPos, staticQuat, staticScale });
+    this.renderer.init({ rows, staticRows: S, movingOffset: this.movingOffset, moving: M, attributes, staticPos, staticQuat, staticScale,
+      staticDc });
     if (patch) {
       const p = await (await fetch(patch)).json();
       const coded = { log: [], dc: [] };
+      if (!attributes.logScale || !attributes.dc) throw new Error('patch needs a file whose scale and base colour are coded once');
       for (const row of p.rows) for (let e = 0; e < 3; e++) { coded.log.push(attributes.logScale[3 * row + e]); coded.dc.push(attributes.dc[3 * row + e]); }
       this.patch = { rows: p.rows, exact: { log: p.log_scale, dc: p.dc }, coded, on: false, counts: p.counts };
     }
@@ -179,6 +183,7 @@ export class Player {
       if (!f || f.serial !== msg.serial) return;
       const pieces = [[msg.pos, 3, f.pos], [msg.quat, 4, f.quat]];
       if (f.scale) pieces.push([msg.scale, 3, f.scale]);
+      if (f.dc) pieces.push([msg.dc, 3, f.dc]);
       for (const [part, width, into] of pieces) {
         let at = 0;
         for (const [row, count] of part.rows) {
@@ -205,7 +210,7 @@ export class Player {
     const f = this.forming.get(msg.id.frame);
     if (!f || f.serial !== msg.id.serial) return;
     this.forming.delete(msg.id.frame);
-    this.ready.set(msg.id.frame, { pos: f.pos, quat: f.quat, scale: f.scale, order: msg.order, version: f.version });
+    this.ready.set(msg.id.frame, { pos: f.pos, quat: f.quat, scale: f.scale, dc: f.dc, order: msg.order, version: f.version });
     if (!this.prerolled) this.checkPreroll();
   }
 
@@ -243,14 +248,14 @@ export class Player {
       if (b.state !== 'sent' && b.state !== 'ready') break;   // in order: never form a frame past one that waits
       const serial = (this.serial = (this.serial || 0) + 1);
       this.forming.set(f, { serial, replies: 0, pos: new Float32Array(this.M * 3), quat: new Float32Array(this.M * 4),
-        scale: this.hasScale ? new Float32Array(this.M * 3) : null, ms: 0 });
+        scale: this.hasScale ? new Float32Array(this.M * 3) : null, dc: this.hasDc ? new Float32Array(this.M * 3) : null, ms: 0 });
       for (const w of this.workers) w.postMessage({ type: 'frame', id: b.id, t: f - b.start, frame: f, serial });
     }
   }
 
   show(f) {
     const r = this.ready.get(f);
-    this.renderer.setMoving(r.pos, r.quat, r.scale);
+    this.renderer.setMoving(r.pos, r.quat, r.scale, r.dc);
     this.renderer.setOrder(r.order);
     this.sortedVersion = r.version;
     this.shown = { frame: f, pos: r.pos };

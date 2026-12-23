@@ -4,7 +4,8 @@ Run with a checkout of the Trajectory Encoder Agent (branch with the splats scop
 
     TEA_DIR=/path/to/trajectory-encoder-agent python tools/make_fixtures.py
 
-For each scene (`plain`: positions and rotations; `scale`: Gaussians that also change size) it writes
+For each scene (`plain`: positions and rotations; `scale`: Gaussians that also change size; `dc`: Gaussians whose base
+colour changes, the SH rest held at its time mean) it writes
 `tests/fixtures/<scene>.tgs` and `tests/fixtures/<scene>.json`. The JSON holds, per block and field, the SHA-256 of the
 moving rows' samples as little-endian float32 [moving rows, frames, 3] in stored order; the SHA-256 of the static
 rows' state per field; and the appearance as numbers (the higher SH coefficients per Gaussian, `rest`, as TEA expands
@@ -42,12 +43,21 @@ def numbers(values):
     return None if values is None else np.asarray(values, np.float64).ravel().tolist()
 
 
-def write(name, scale):
+def write(name, scale=False, dc=False):
     position, rotvec, _, _, ply = example.scene(ROWS, FRAMES, sh_degree=2, seed=7)
-    epsilon = dict(EPSILON, scale=0.0005) if scale else EPSILON
+    epsilon = dict(EPSILON)
+    options = {}
+    if scale:
+        epsilon['scale'] = 0.0005
+        options['scale'] = example.scale_field(ply, FRAMES)
+    if dc:
+        sh = example.sh_field(ply, FRAMES)
+        epsilon['dc'] = 0.02
+        options['dc'] = np.ascontiguousarray(sh[:, :, 0, :])
+        options['rest'] = sh[:, :, 1:, :].mean(axis=1).transpose(0, 2, 1).astype(np.float32)
     blob, _ = select_splat_encoder(
-        position, rotvec, ply, epsilon, scale=example.scale_field(ply, FRAMES) if scale else None,
-        allow_reorder=True, profile='fast', palette_entries=16, kmeans_iters=2,
+        position, rotvec, ply, epsilon, allow_reorder=True, profile='fast', palette_entries=16, kmeans_iters=2,
+        **options,
     )
     index, start = archive.read(blob)
     ref = archive.reference(blob, index, start)
@@ -69,5 +79,6 @@ def write(name, scale):
 
 
 if __name__ == '__main__':
-    write('plain', scale=False)
+    write('plain')
     write('scale', scale=True)
+    write('dc', dc=True)

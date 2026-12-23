@@ -4,7 +4,7 @@
 //   pos   RGBA32F  centre xyz
 //   rot   RGBA32F  unit quaternion (w, x, y, z)
 //   attr  RGBA32F  scale xyz (exp of the log-scale, or the linear scale of a scale field; its sign is squared away), opacity
-//   dc    RGBA32F  SH DC rgb, SH palette label
+//   dc    RGBA32F  SH DC rgb (coded once, or the static rows' and, every frame, the moving rows' of a dc field), SH palette label
 //   color RGBA8    written by the colour pass: SH evaluated toward the camera, and opacity
 // A colour pass evaluates the SH once per splat whenever the camera or the frame changes; the splat pass draws one
 // instanced quad per splat in the order of the latest depth sort, back to front, premultiplied alpha.
@@ -156,7 +156,8 @@ export class Renderer {
     return t;
   }
 
-  // scene: {rows, staticRows, movingOffset, moving, attributes (reference.js), staticPos, staticQuat, staticScale | null}
+  // scene: {rows, staticRows, movingOffset, moving, attributes (reference.js), staticPos, staticQuat, staticScale | null,
+  //         staticDc | null}
   init(scene) {
     const gl = this.gl, { rows, staticRows: S, movingOffset, moving: M, attributes: a } = scene;
     const texels = movingOffset + M, height = Math.max(1, Math.ceil(texels / TW));
@@ -172,7 +173,9 @@ export class Renderer {
         attr[o] = scene.staticScale[3 * i]; attr[o + 1] = scene.staticScale[3 * i + 1]; attr[o + 2] = scene.staticScale[3 * i + 2];
       }
       attr[o + 3] = a.opacity[i];
-      dc[o] = a.dc[3 * i]; dc[o + 1] = a.dc[3 * i + 1]; dc[o + 2] = a.dc[3 * i + 2]; dc[o + 3] = a.shLabel ? a.shLabel[i] : 0;
+      if (a.dc) { dc[o] = a.dc[3 * i]; dc[o + 1] = a.dc[3 * i + 1]; dc[o + 2] = a.dc[3 * i + 2]; }
+      else if (i < S) { dc[o] = scene.staticDc[3 * i]; dc[o + 1] = scene.staticDc[3 * i + 1]; dc[o + 2] = scene.staticDc[3 * i + 2]; }
+      dc[o + 3] = a.shLabel ? a.shLabel[i] : 0;
       rot[o] = 1;
     }
     for (let i = 0; i < S; i++) {
@@ -202,6 +205,7 @@ export class Renderer {
     this.movePos = new Float32Array(TW * Math.ceil(Math.max(M, 1) / TW) * 4);
     this.moveRot = new Float32Array(this.movePos.length);
     this.moveAttr = a.logScale ? null : attr.slice(movingOffset * 4, movingOffset * 4 + this.movePos.length);
+    this.moveDc = a.dc ? null : dc.slice(movingOffset * 4, movingOffset * 4 + this.movePos.length);   // keeps the labels
     const order = new Uint32Array(rows);
     for (let i = 0; i < rows; i++) order[i] = tex(i);
     this.setOrder(order);
@@ -223,8 +227,9 @@ export class Renderer {
     this.colorDirty = true;
   }
 
-  // Moving rows of one frame: pos [3M], quat [4M] and, for a file with a scale field, scale [3M], laid out by moving row.
-  setMoving(pos, quat, scale = null) {
+  // Moving rows of one frame: pos [3M], quat [4M] and, for a file with a scale or dc field, scale [3M] and dc [3M], laid
+  // out by moving row.
+  setMoving(pos, quat, scale = null, dc = null) {
     const gl = this.gl, M = this.moving;
     if (!M) return;
     const mp = this.movePos, mr = this.moveRot;
@@ -240,6 +245,12 @@ export class Renderer {
       for (let i = 0; i < M; i++) { ma[4 * i] = scale[3 * i]; ma[4 * i + 1] = scale[3 * i + 1]; ma[4 * i + 2] = scale[3 * i + 2]; }
       gl.bindTexture(gl.TEXTURE_2D, this.attr);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, TW, h, gl.RGBA, gl.FLOAT, ma);
+    }
+    if (dc && this.moveDc) {
+      const md = this.moveDc;
+      for (let i = 0; i < M; i++) { md[4 * i] = dc[3 * i]; md[4 * i + 1] = dc[3 * i + 1]; md[4 * i + 2] = dc[3 * i + 2]; }
+      gl.bindTexture(gl.TEXTURE_2D, this.dc);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, TW, h, gl.RGBA, gl.FLOAT, md);
     }
     this.colorDirty = true;
   }

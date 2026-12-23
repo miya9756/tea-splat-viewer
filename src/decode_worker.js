@@ -9,7 +9,7 @@
 //               {type: 'frame', id, t, frame}     t is the frame inside block id, frame the global frame (echoed)
 //               {type: 'drop', id}
 // Messages out: {type: 'block', id, ms}
-//               {type: 'frame', id, t, frame, ms, pos: {rows: [[row, count]...], data}, quat: {rows, data}, scale?}
+//               {type: 'frame', id, t, frame, ms, pos: {rows: [[row, count]...], data}, quat: {rows, data}, scale?, dc?}
 //               {type: 'error', request, id, frame, message}
 //
 // Copyright 2026 The TEA splat viewer authors. Licensed under the Apache License, Version 2.0.
@@ -64,6 +64,7 @@ function serve(request) {
     const rows = tiles.map((x) => [x.row, x.count]);
     if (name === 'position') out.pos = { rows, data: xyz };
     else if (name === 'scale') out.scale = { rows, data: xyz };
+    else if (name === 'dc') out.dc = { rows, data: xyz };
     else {
       const q = new Float32Array(total * 4);
       for (let i = 0; i < total; i++) {
@@ -76,7 +77,7 @@ function serve(request) {
     }
   }
   self.postMessage({ type: 'frame', id: request.id, t: request.t, frame: request.frame, serial: request.serial, ms: performance.now() - t0, ...out },
-    [out.pos.data.buffer, out.quat.data.buffer, ...(out.scale ? [out.scale.data.buffer] : [])]);
+    [out.pos.data.buffer, out.quat.data.buffer, ...[out.scale, out.dc].filter(Boolean).map((x) => x.data.buffer)]);
 }
 
 function step() {
