@@ -1,8 +1,10 @@
 # TEA splat viewer
 
 A browser player for dynamic 3D Gaussian scenes stored as `.tgs` files by the
-Trajectory Encoder Agent (TEA), scope `splats`. It is a static page with no build step and no
-dependencies: WebGL2 for the splats, Web Workers for decoding and depth sorting, and its own Zstandard decoder.
+[Trajectory Encoder Agent](https://github.com/miya9756/trajectory-encoder-agent) (TEA), scope `splats`. It is a static
+page with no build step and no dependencies: WebGL2 for the splats, Web Workers for decoding and depth sorting, and its
+own Zstandard decoder. The [gallery on Hugging Face](https://huggingface.co/spaces/Misong9756/trajectory-encoder-agent-viewer)
+plays 32 scenes with it.
 
 ## What a `.tgs` file holds
 
