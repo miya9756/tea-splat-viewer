@@ -4,6 +4,7 @@
 //   const player = new Player(canvas);
 //   await player.load(url, {up: [0, 0, 1]});
 //   player.stats()   // fps, frame times, block decode against block duration, stalls after preroll
+//   player.setTracks(true, {length: 30})   // trails of a sample of the moving Gaussians over the last 30 frames
 //
 // Copyright 2026 The TEA splat viewer authors. Licensed under the Apache License, Version 2.0.
 
@@ -11,6 +12,7 @@ import { TgsFile, blockFields } from './tgs.js';
 import { decodeAttributes, decodeStatic, rotvecToQuat } from './reference.js';
 import { Renderer, TW } from './renderer.js';
 import { OrbitCamera } from './camera.js';
+import { TrackHistory, TrackLayer, chooseTracks, MAX_TRACKS, TRACK_BYTES } from './tracks.js';
 
 const AHEAD_BLOCKS = 2;
 const AHEAD_FRAMES = 6;
@@ -31,13 +33,18 @@ export class Player {
     this.workerCount = workers ?? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
     this.playing = true;
     this.speed = 1;
+    // Trajectories: a trail of ``length`` frames (2 to the whole sequence) for at most ``count`` moving Gaussians, those
+    // whose positions over the trail's blocks span at least ``minMove`` times the file's position bound.
+    this.trackOptions = { length: 30, count: MAX_TRACKS, minMove: 16 };
+    this.tracks = null;
   }
 
   // hide: an optional preview filter {drop: [[x0, y0, z0, x1, y1, z1], ...], keep: [x0, ..., z1] | null, maxScale: s | null}
   // applied to the static rows' positions and every row's scale (a file's moving rows are not tested by position).
   // patch: an optional URL of exact appearance for some stored rows ({rows, log_scale, dc}), swapped in by setPatch(true)
   // to compare the coded appearance with the source's; capture() returns the rendered pixels.
-  async load(url, { up = [0, 0, 1], view = null, background = [0, 0, 0], hide = null, patch = null } = {}) {
+  // tracks: trail options (see setTracks) to show trails from the first frame on.
+  async load(url, { up = [0, 0, 1], view = null, background = [0, 0, 0], hide = null, patch = null, tracks = null } = {}) {
     const t0 = performance.now();
     this.onStatus('loading index');
     const file = (this.file = await TgsFile.open(url));
@@ -45,7 +52,7 @@ export class Player {
     const rows = index.rows, S = index.static_rows, M = rows - S;
     Object.assign(this, { rows, S, M, F: index.frames, fps: index.fps || 30 });
     this.onStatus('loading appearance');
-    const attributes = decodeAttributes(await file.part(index.reference.attributes), rows);
+    const attributes = (this.attributes = decodeAttributes(await file.part(index.reference.attributes), rows));
     this.fields = blockFields(index);
     this.hasScale = this.fields.includes('scale');
     this.hasDc = this.fields.includes('dc');
@@ -101,6 +108,9 @@ export class Player {
     this.t0 = t0;
     this.lastTick = performance.now();
     this.onStatus('buffering');
+    if (tracks) {
+      try { this.setTracks(true, tracks); } catch (error) { this.onStatus('trails: ' + error.message); }
+    }
     if (!M) this.prerolled = true;
     this.pump();
     const loop = (now) => { if (this.dead) return; this.tick(now); requestAnimationFrame(loop); };
@@ -194,6 +204,7 @@ export class Player {
       f.ms = Math.max(f.ms, msg.ms);
       if (++f.replies === this.workerCount) {
         this.log.evalMs.push(f.ms);
+        if (this.tracks) this.tracks.history.recordFrame(msg.frame, f.pos);
         f.version = this.camera.version;
         this.sorter.postMessage({ type: 'sort', id: { frame: msg.frame, serial: f.serial }, view: this.camera.matrices(this.canvas.width, this.canvas.height).view, moving: f.pos.slice() });
       }
@@ -320,7 +331,74 @@ export class Player {
       this.sortedVersion = this.camera.version;
       this.sorter.postMessage({ type: 'sort', id: 'view', view: cam.view, moving: this.shown ? this.shown.pos.slice() : new Float32Array(0) });
     }
+    this.drawFrame(cam);
+  }
+
+  drawFrame(cam) {
     this.renderer.draw(cam);
+    if (this.tracks && this.tracks.on) this.drawTracks(cam);
+  }
+
+  // -- trajectories ---------------------------------------------------------------------------------------------------
+
+  // Shows or hides the trails; options as in trackOptions. The sample of rows is chosen once, on first use.
+  setTracks(on, options = {}) {
+    Object.assign(this.trackOptions, options);
+    const o = this.trackOptions;
+    o.length = Math.max(2, Math.min(this.F, Math.round(o.length)));
+    if (on && !this.tracks && this.M) {
+      const gl = this.renderer.gl, max = TrackLayer.maxSize(gl);
+      if (this.F > max) throw new Error(`trails need at most ${max} frames`);
+      const count = Math.max(1, Math.min(o.count, Math.floor(TRACK_BYTES / (this.F * 12)), max));
+      const rows = chooseTracks(this.attributes.opacity, this.S, this.M, count);
+      const layer = new TrackLayer(gl);
+      layer.init(rows.length, this.F);
+      const worker = new Worker(new URL('./track_worker.js', import.meta.url), { type: 'module' });
+      worker.onmessage = (e) => this.onTrackWorker(e.data);
+      worker.onerror = (e) => this.onTrackWorker({ type: 'error', message: e.message || 'failed' });
+      this.tracks = { history: new TrackHistory(rows, this.F, this.blocks), layer, worker, busy: null, ms: [], visibleKey: '',
+        visibleAt: 0, error: null };
+    }
+    if (this.tracks) { this.tracks.on = on; this.tracks.visibleKey = ''; }
+  }
+
+  async fillTracks(b) {
+    const tr = this.tracks, block = this.blocks[b];
+    tr.busy = b;
+    try {
+      const position = (await this.file.part(block.position)).slice();
+      tr.worker.postMessage({ type: 'block', id: b, start: block.start, stop: block.stop, moving: this.M,
+        epsilon: this.index.epsilon.position, position, rows: tr.history.rows }, [position.buffer]);
+    } catch (error) {
+      this.onTrackWorker({ type: 'error', id: b, message: error.message });
+    }
+  }
+
+  onTrackWorker(msg) {
+    const tr = this.tracks;
+    tr.busy = null;
+    if (msg.type === 'error') { tr.error = msg.message; this.onStatus('trails: ' + msg.message); return; }
+    tr.history.fillFrames(msg.start, msg.stop, msg.data);
+    tr.ms.push(Math.round(msg.ms));
+  }
+
+  drawTracks(cam) {
+    const tr = this.tracks, h = tr.history, o = this.trackOptions, t = this.shown ? this.shown.frame : this.frame;
+    if (tr.busy === null && !tr.error) {
+      const need = h.missing(t, o.length);
+      if (need.length) this.fillTracks(need[0]);
+    }
+    tr.layer.upload(h);
+    const span = h.span(t, o.length);
+    if (!span) return;
+    const key = `${h.blockOf[span[0]]} ${h.blockOf[span[1]]} ${o.minMove}`, now = performance.now();
+    if (key !== tr.visibleKey || (tr.visibleVersion !== h.version && now - tr.visibleAt > 300)) {
+      tr.layer.setVisible(h.visible(span[0], span[1], o.minMove * this.index.epsilon.position));
+      Object.assign(tr, { visibleKey: key, visibleAt: now, visibleVersion: h.version });
+    }
+    const ratio = this.canvas.width / Math.max(1, this.canvas.clientWidth);
+    tr.layer.draw(cam, [this.canvas.width, this.canvas.height], span, o.length, ratio);
+    tr.span = span;
   }
 
   setPatch(on) {
@@ -333,7 +411,7 @@ export class Player {
   // The frame on screen, drawn now with the current order and read back: {width, height, pixels (RGBA, bottom row first)}.
   capture() {
     const cam = this.camera.matrices(this.canvas.width, this.canvas.height);
-    this.renderer.draw(cam);
+    this.drawFrame(cam);
     const gl = this.renderer.gl, w = this.canvas.width, h = this.canvas.height, pixels = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     return { width: w, height: h, pixels };
@@ -360,6 +438,9 @@ export class Player {
       sortMsP50: round(percentile(this.log.sortMs, 0.5), 2), sortMsP95: round(percentile(this.log.sortMs, 0.95), 2),
       stalls: this.log.stalls, stallTicks: this.log.stallTicks, lateFrames: this.log.late,
       bytesFetched: this.file.bytesFetched, blocks: blockRows, error: this.error ? this.error.message : null,
+      tracks: this.tracks ? { on: !!this.tracks.on, rows: this.tracks.history.K, visible: this.tracks.layer.visibleCount,
+        length: this.trackOptions.length, span: this.tracks.span || null, framesRecorded: this.tracks.history.filled,
+        fillMs: this.tracks.ms.slice(-8), error: this.tracks.error } : null,
     };
   }
 
@@ -370,6 +451,7 @@ export class Player {
   destroy() {
     this.dead = true;
     for (const w of this.workers || []) w.terminate();
+    if (this.tracks) this.tracks.worker.terminate();
     if (this.sorter) this.sorter.terminate();
   }
 }

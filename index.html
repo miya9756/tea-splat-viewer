@@ -17,6 +17,11 @@
   #bar { left: 12px; right: 12px; bottom: 12px; display: flex; gap: 10px; align-items: center; }
   #bar button { background: none; border: 1px solid #555; color: var(--fg); border-radius: 6px; padding: 3px 10px; font: inherit; cursor: pointer; min-width: 34px; }
   #bar button:hover { border-color: #888; }
+  #bar button.on { border-color: #9ab; color: #fff; background: rgba(150, 170, 190, 0.18); }
+  #trailBox { display: none; align-items: center; gap: 6px; color: var(--dim); }
+  #trailBox.on { display: flex; }
+  #trail { width: 120px; accent-color: #9ab; }
+  #trailText { min-width: 74px; font-variant-numeric: tabular-nums; }
   #slider { flex: 1; accent-color: #9ab; }
   #time { font-variant-numeric: tabular-nums; color: var(--dim); min-width: 88px; text-align: right; }
   #stats { bottom: 56px; right: 12px; white-space: pre; font: 11px/1.35 ui-monospace, Menlo, monospace; display: none; color: #cfd; }
@@ -34,6 +39,8 @@
   <button id="play" title="Play or pause (space)">❚❚</button>
   <input id="slider" type="range" min="0" max="0" value="0" step="1" aria-label="Frame">
   <span id="time">0 / 0</span>
+  <button id="tracks" title="Trajectories of the moving Gaussians (t)">tracks</button>
+  <span id="trailBox"><input id="trail" type="range" min="2" max="2" value="2" step="1" aria-label="Trail length in frames"><span id="trailText"></span></span>
   <button id="home" title="Reset the view (h)">⌂</button>
   <button id="info" title="Playback statistics (i)">i</button>
 </div>
@@ -75,9 +82,16 @@ else {
     ? { drop: params.getAll('drop').map((v) => v.split(',').map(Number)), keep: numbers('keep'),
         maxScale: params.has('maxscale') ? Number(params.get('maxscale')) : null } : null;
   const player = new Player($('view'), { workers, onStatus: status });
+  // Trajectories: tracks=1 shows them from the start; trail=N (frames, or 'all') sets their length, trackcount the
+  // number of Gaussians followed, minmove the least movement drawn (in multiples of the file's position bound).
+  const trail = params.get('trail');
+  if (trail) player.trackOptions.length = trail === 'all' ? Infinity : Number(trail) || 30;
+  if (params.has('trackcount')) player.trackOptions.count = Number(params.get('trackcount'));
+  if (params.has('minmove')) player.trackOptions.minMove = Number(params.get('minmove'));
   window.teaViewer = { player, stats: () => player.stats(), resetStats: () => player.resetStats() };
   if (params.get('autoplay') === '0') player.playing = false;
-  player.load(src, { up: UPS[params.get('up') || 'z'] || UPS.z, background, view, hide, patch: params.get('patch') }).then(() => {
+  player.load(src, { up: UPS[params.get('up') || 'z'] || UPS.z, background, view, hide, patch: params.get('patch'),
+    tracks: params.get('tracks') === '1' ? {} : null }).then(() => {
     if (hide) console.log('preview filter hides', player.hidden, 'Gaussians');
     const i = player.index;
     $('meta').textContent = `${i.rows.toLocaleString()} Gaussians · ${i.frames} frames · ${(player.file.bytesFetched / 1e6).toFixed(2)} MB so far`;
@@ -88,6 +102,10 @@ else {
       if (!dragging) $('slider').value = String(f);
       $('time').textContent = `${f + 1} / ${i.frames}`;
       $('play').textContent = player.playing ? '❚❚' : '▶';
+      const trailsOn = !!(player.tracks && player.tracks.on);
+      $('tracks').classList.toggle('on', trailsOn);
+      $('trailBox').classList.toggle('on', trailsOn);
+      if (trailsOn && document.activeElement !== $('trail')) { $('trail').value = String(player.trackOptions.length); showTrail(); }
       $('meta').textContent = `${i.rows.toLocaleString()} Gaussians · ${i.frames} frames · ${(total / 1e6).toFixed(2)} MB file`;
       if ($('stats').classList.contains('on')) {
         const s = player.stats();
@@ -98,9 +116,27 @@ else {
           b ? `block ${b.block}: decode ${b.decodeMs} ms of ${b.durationMs} ms (${Math.round(b.share * 100)}%)` : 'no moving rows',
           `stalls ${s.stalls}   late frames ${s.lateFrames}   fetched ${(s.bytesFetched / 1e6).toFixed(2)} MB`,
           `moving ${s.moving.toLocaleString()} of ${s.rows.toLocaleString()}   preroll ${s.prerollMs} ms`,
+          ...(s.tracks && s.tracks.on ? [`trails ${s.tracks.visible.toLocaleString()} of ${s.tracks.rows.toLocaleString()} followed   frames recorded ${s.tracks.framesRecorded} of ${s.frames}`] : []),
         ].join('\n');
       }
     };
+    player.trackOptions.length = Math.max(2, Math.min(i.frames, player.trackOptions.length));
+    $('trail').max = String(i.frames);
+    $('trail').value = String(player.trackOptions.length);
+    const moving = i.rows - i.static_rows;
+    if (!moving || i.frames < 2) $('tracks').style.display = 'none';
+    const showTrail = () => {
+      const n = player.trackOptions.length;
+      $('trailText').textContent = n >= i.frames ? `all ${i.frames}` : `${n} frames`;
+    };
+    const setTracks = (on) => {
+      try { player.setTracks(on); } catch (error) { fail(error); return; }
+      $('tracks').classList.toggle('on', on);
+      $('trailBox').classList.toggle('on', on);
+      showTrail();
+    };
+    $('tracks').addEventListener('click', () => setTracks(!(player.tracks && player.tracks.on)));
+    $('trail').addEventListener('input', () => { player.setTracks(true, { length: Number($('trail').value) }); showTrail(); });
     let dragging = false;
     $('slider').addEventListener('input', () => { dragging = true; player.playing = false; player.seek(Number($('slider').value)); });
     $('slider').addEventListener('change', () => { dragging = false; });
@@ -111,6 +147,7 @@ else {
       if (e.key === ' ') { e.preventDefault(); player.playing = !player.playing; }
       else if (e.key === 'h') player.camera.set(player.home);
       else if (e.key === 'i') $('stats').classList.toggle('on');
+      else if (e.key === 't' && moving && i.frames > 1) setTracks(!(player.tracks && player.tracks.on));
       else if (e.key === 'ArrowRight') { player.playing = false; player.seek(player.frame + 1); }
       else if (e.key === 'ArrowLeft') { player.playing = false; player.seek(player.frame - 1); }
     });

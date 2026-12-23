@@ -66,7 +66,7 @@ function bundle(entries) {
 }
 // Each worker as one classic script.
 const workers = {};
-for (const name of ['decode_worker.js', 'sort_worker.js']) {
+for (const name of ['decode_worker.js', 'sort_worker.js', 'track_worker.js']) {
   workers[name] = `'use strict';\nconst __m = {};\n${bundle(['src/' + name])}\n`;
 }
 

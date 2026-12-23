@@ -261,6 +261,38 @@ export function evalFrame(tile, t, out, offset = 0) {
   }
 }
 
+// Frame t of some rows of a tile (``rows``: ascending row indices inside the tile), rows.length x 3 float32 into out
+// from row ``offset``, each sample the same float32 as evalFrame forms.
+export function evalRows(tile, t, rows, out, offset = 0) {
+  const { frames } = tile;
+  let o = offset * 3;
+  if (tile.storage === 'raw') {
+    const raw = tile.raw;
+    for (let j = 0; j < rows.length; j++, o += 3) {
+      const s = (rows[j] * frames + t) * 3;
+      out[o] = raw[s]; out[o + 1] = raw[s + 1]; out[o + 2] = raw[s + 2];
+    }
+    return;
+  }
+  const { rank, W, Ct, centre, scale, step, framePtr, cRow, cK } = tile;
+  const base = t * rank * 3, c0 = centre[3 * t], c1 = centre[3 * t + 1], c2 = centre[3 * t + 2];
+  let q = framePtr[t];
+  const qEnd = framePtr[t + 1];
+  for (let j = 0; j < rows.length; j++, o += 3) {
+    const i = rows[j], wi = i * rank;
+    let a0 = 0, a1 = 0, a2 = 0;
+    for (let r = 0, cb = base; r < rank; r++, cb += 3) {
+      const w = W[wi + r];
+      a0 += w * Ct[cb]; a1 += w * Ct[cb + 1]; a2 += w * Ct[cb + 2];
+    }
+    const v0 = a0 * scale + c0, v1 = a1 * scale + c1, v2 = a2 * scale + c2;
+    while (q < qEnd && cRow[q] < i) q++;
+    if (q < qEnd && cRow[q] === i) {
+      out[o] = v0 + cK[3 * q] * step; out[o + 1] = v1 + cK[3 * q + 1] * step; out[o + 2] = v2 + cK[3 * q + 2] * step;
+    } else { out[o] = v0; out[o + 1] = v1; out[o + 2] = v2; }
+  }
+}
+
 export function evalAll(tile) {
   const { rows, frames } = tile, out = new Float32Array(rows * frames * 3), frame = new Float32Array(rows * 3);
   for (let t = 0; t < frames; t++) {

@@ -111,7 +111,7 @@ void main() {
   o_color = vec4(v_color.rgb * alpha, alpha);
 }`;
 
-function compile(gl, vs, fs) {
+export function compile(gl, vs, fs) {
   const program = gl.createProgram();
   for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
     const s = gl.createShader(type);

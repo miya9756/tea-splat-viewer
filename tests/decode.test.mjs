@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 
 import { parseIndex, blockFields } from '../src/tgs.js';
-import { decodeTile, evalAll, evalFrame, fieldTiles } from '../src/tea.js';
+import { decodeTile, evalAll, evalFrame, evalRows, fieldTiles } from '../src/tea.js';
 import { decodeAttributes, decodeStatic } from '../src/reference.js';
 
 const FIXTURES = new URL('./fixtures/', import.meta.url);
@@ -87,6 +87,29 @@ for (const name of ['plain', 'scale', 'dc']) {
     for (let i = 0; i < M; i++) {
       for (let e = 0; e < 3; e++) assert.equal(frame[3 * i + e], whole[(i * T + t) * 3 + e]);
     }
+  });
+
+  test(`${name}: some rows of every frame equal the same rows of the whole frame`, () => {
+    const f = open(name);
+    let corrected = 0;
+    for (const block of f.index.blocks) {
+      const T = block.stop - block.start, M = f.index.rows - f.index.static_rows;
+      for (const field of blockFields(f.index)) {
+        const eps = f.index.epsilon[field];
+        for (const tile of fieldTiles(f.part(block[field]), field, block.start, block.stop, M, eps)) {
+          const model = decodeTile(tile.bytes, tile.count, T, eps);
+          corrected += model.cRow ? model.cRow.length : 0;
+          const rows = Int32Array.from({ length: tile.count }, (_, i) => i).filter((i) => i % 3 === 1 || i === tile.count - 1);
+          const whole = new Float32Array(tile.count * 3), some = new Float32Array(rows.length * 3 + 6);
+          for (let t = 0; t < T; t++) {
+            evalFrame(model, t, whole, 0);
+            evalRows(model, t, rows, some, 2);
+            rows.forEach((i, j) => { for (let e = 0; e < 3; e++) assert.equal(some[3 * (j + 2) + e], whole[3 * i + e]); });
+          }
+        }
+      }
+    }
+    assert.ok(corrected > 0, 'the fixture has corrected samples');
   });
 
   test(`${name}: static rows and appearance match TEA`, () => {

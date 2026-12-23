@@ -41,11 +41,30 @@ for each frame and view.
 | `autoplay=0` | open paused |
 | `stats=1` | show playback statistics |
 | `drop`, `keep`, `maxscale` | a preview filter that hides Gaussians: `drop=x0,y0,z0,x1,y1,z1` (repeatable) hides static Gaussians inside a box, `keep=...` hides static Gaussians outside one, `maxscale=s` hides any Gaussian larger than `s`; for choosing a pruning rule before encoding |
+| `tracks=1` | show trajectories from the start (see below) |
+| `trail` | a trajectory's length in frames, from 2 to `all` (the whole sequence); default 30 |
+| `trackcount` | how many moving Gaussians to follow (default 4096; fewer for a long sequence, so that the history stays under 48 MB) |
+| `minmove` | the least movement drawn, in multiples of the file's position bound (default 16) |
 | `patch` | a JSON file `{rows, log_scale, dc}` of exact appearance values for some rows; `teaViewer.player.setPatch(true)` shows them in place of the coded ones, `setPatch(false)` returns to the file's. For judging whether an appearance error is visible |
 
-Keys: space plays or pauses, the arrow keys step one frame, `h` returns to the opening view, `i` shows the statistics.
+Keys: space plays or pauses, the arrow keys step one frame, `h` returns to the opening view, `i` shows the statistics,
+`t` shows or hides the trajectories.
 Drag to orbit, right-drag or shift-drag to pan, scroll to zoom. `window.teaViewer.stats()` returns frame rate, frame
 times, decode times per block and stalls. `teaViewer.player.capture()` draws the current frame and returns its pixels.
+
+## Trajectories
+
+The *tracks* button draws the path of a sample of the moving Gaussians over the last N frames, N set by the slider
+beside it from 2 frames to the whole sequence. The sample is spread evenly over the moving Gaussians in the file's
+spatial order, among those at least 30% opaque, and coloured by that order, so that neighbouring Gaussians share a hue.
+A Gaussian whose positions over the trail's blocks span less than `minmove` times the file's position bound is not
+drawn, which leaves out the many that only tremble. A trail fades towards its oldest frame and does not wrap from the
+last frame to the first.
+
+Positions are the decoded ones, the same samples the splats are drawn at. Frames come from playback as they are formed;
+frames playback has not formed (after a jump, or a trail longer than what has played) are decoded by a separate track
+worker from the position field alone, a block at a time, nearest to the current frame first. A long trail is drawn every
+few frames, so that all trails together have at most 480,000 points.
 
 ## One page for hosts that check the referrer
 
